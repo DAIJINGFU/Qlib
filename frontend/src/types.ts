@@ -69,3 +69,45 @@ export interface NotificationItem {
   read: boolean;
   payload?: Record<string, unknown> | null;
 }
+
+export interface ModelMetrics {
+  train_loss: number;
+  valid_loss: number;
+  ic: number;
+  accuracy: number;
+}
+
+export interface TrainingLogEntry {
+  timestamp: string;
+  level: string;
+  message: string;
+}
+
+export interface Model {
+  id: string;
+  name: string;
+  template: string;
+  owner: string;
+  visibility: string;
+  description: string;
+  tags: string[];
+  status: string;
+  created_at: string;
+  updated_at: string;
+  latest_version_id?: string | null;
+}
+
+export interface ModelVersion {
+  id: string;
+  model_id: string;
+  version: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  metrics?: ModelMetrics;
+  config: Record<string, unknown>;
+  dataset_ids: string[];
+  notes: string;
+  artifacts: string[];
+  logs: TrainingLogEntry[];
+}

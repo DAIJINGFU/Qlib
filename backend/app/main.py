@@ -4,7 +4,7 @@ from typing import List
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routers import backtests, datasets, notifications, strategies
+from .routers import backtests, datasets, models, notifications, strategies
 
 app = FastAPI(title="Qlib 策略平台 API", version="0.1.0")
 
@@ -40,9 +40,18 @@ app.add_middleware(
 app.include_router(datasets.router)
 app.include_router(strategies.router)
 app.include_router(backtests.router)
+app.include_router(models.router)
 app.include_router(notifications.router)
 
 
 @app.get("/")
 def healthcheck() -> dict:
     return {"message": "Qlib 策略平台 API 正常运行"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    default_port = int(os.getenv("PORT", "8100"))
+    reload_enabled = os.getenv("RELOAD", "true").lower() == "true"
+    uvicorn.run("app.main:app", host="0.0.0.0", port=default_port, reload=reload_enabled)

@@ -5,6 +5,8 @@ import type {
   DatasetPreview,
   DatasetQueueItem,
   NotificationItem,
+  Model,
+  ModelVersion,
   Strategy,
 } from "./types";
 
@@ -93,6 +95,46 @@ export async function markNotificationRead(
 ): Promise<NotificationItem> {
   const { data } = await client.post<NotificationItem>(
     `/notifications/${notificationId}/read`
+  );
+  return data;
+}
+
+export async function fetchModels(): Promise<Model[]> {
+  const { data } = await client.get<Model[]>("/models");
+  return data;
+}
+
+export async function createModel(payload: {
+  name: string;
+  template: string;
+  description: string;
+  tags: string[];
+  visibility: string;
+}): Promise<Model> {
+  const { data } = await client.post<Model>("/models", payload);
+  return data;
+}
+
+export async function fetchModelVersions(
+  modelId: string
+): Promise<ModelVersion[]> {
+  const { data } = await client.get<ModelVersion[]>(
+    `/models/${modelId}/versions`
+  );
+  return data;
+}
+
+export async function createModelVersion(
+  modelId: string,
+  payload: {
+    dataset_ids: string[];
+    config: Record<string, unknown>;
+    notes: string;
+  }
+): Promise<ModelVersion> {
+  const { data } = await client.post<ModelVersion>(
+    `/models/${modelId}/versions`,
+    payload
   );
   return data;
 }

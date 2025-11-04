@@ -13,12 +13,14 @@ import {
   LineChartOutlined,
   NotificationOutlined,
   ProfileOutlined,
+  DeploymentUnitOutlined,
 } from "@ant-design/icons";
 import { DataManagement } from "./pages/DataManagement";
 import { StrategyDevelopment } from "./pages/StrategyDevelopment";
 import { BacktestAnalysis } from "./pages/BacktestAnalysis";
 import { StrategyLibrary } from "./pages/StrategyLibrary";
 import { Notifications } from "./pages/Notifications";
+import { ModelWorkbench } from "./pages/ModelWorkbench";
 import "./App.css";
 
 const { Header, Content, Footer, Sider } = Layout;
@@ -43,6 +45,12 @@ const menuItems: MenuItem[] = [
     label: "回测分析",
     path: "/backtests",
     icon: <LineChartOutlined />,
+  },
+  {
+    key: "models",
+    label: "模型工坊",
+    path: "/models",
+    icon: <DeploymentUnitOutlined />,
   },
   {
     key: "library",
@@ -111,6 +119,7 @@ function Shell() {
             <Route path="/data" element={<DataManagement />} />
             <Route path="/strategies" element={<StrategyDevelopment />} />
             <Route path="/backtests" element={<BacktestAnalysis />} />
+            <Route path="/models" element={<ModelWorkbench />} />
             <Route path="/library" element={<StrategyLibrary />} />
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/" element={<Navigate to="/data" replace />} />

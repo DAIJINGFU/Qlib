@@ -25,6 +25,7 @@
 
 - **数据管理界面**：数据源浏览、数据集预览、下载队列状态展示。
 - **策略开发界面**：策略模板选择、参数配置、特征工程可视化、策略脚本编辑器（Monaco Editor）。
+- **模型工坊**：模型模板挑选、特征工程配置、训练任务提交、模型评估与发布。
 - **回测分析界面**：回测任务状态实时更新、收益曲线/风险指标展示、交易明细、对比分析。
 - **策略库与复用**：策略版本管理、标签与收藏、策略评价和评论。
 - **通知与消息**：任务完成、失败推送；站内通知中心与实时 WebSocket 提醒。
@@ -140,6 +141,35 @@
   - **可扩展性**：后端支持新增模板；策略研究员可以通过上传策略脚本或配置（含参数列表）扩充模板库，对普通用户透明，继续沿用“填参数 → 生成策略”的流程。
   - **策略实例与模板的关系**：当用户选择某个模板并调整参数时，平台生成的是该模板下的“实例”，属于同一策略类别但在具体配置与表现上可能差异很大。若需要完全不同的策略逻辑（例如从多因子切换到事件驱动），需要更换模板或研发新的模板后再开放给用户。
 
+  #### 4.1.5 模型生成与管理界面
+
+  - **页面定位**：面向需要自行训练模型的用户，提供从数据选择、特征工程、训练参数配置到模型评估与发布的一站式界面，支持从零构建模型或在内置模板上微调。
+  - **页面结构**：
+    - 左侧导航按步骤展示“数据 → 特征 → 模型 → 训练 → 评估 → 发布”，每一步都会在顶部显示当前状态与校验结果。
+    - 主区域在不同步骤展示对应配置表单、特征流程画布或指标面板；右侧为实时提示栏，显示参数含义、参考值、Qlib 链接文档。
+  - **数据选择**：
+    - 结合数据管理模块，可从已有数据集列表中勾选训练集、验证集、测试集；支持基于时间窗口、市场、行业过滤规则生成样本。
+    - 提供数据快照预览（样本数量、字段分布、缺失率），并允许导出特征统计报告。
+  - **特征工程**：
+    - 采用节点式画布挂载 Qlib feature pipeline，用户可拖拽“因子计算、标准化、截尾、打分”等节点；节点属性面板支持填写参数、启用/禁用节点。
+    - 提供“自动补全”功能，根据数据字段自动推荐可用因子算子，或从策略模板导入既有特征链路。
+  - **模型配置**：
+    - 提供机器学习模型模板（如 LightGBM、XGBoost、MLP、线性模型）和 Qlib 内置的 `Model` 类（如 `GBDTModel`, `LGBModel`, `LinearModel`）。
+    - 每个模板预设参数列表，支持通过表单、Advanced JSON 编辑器或超参网格定义；表单项通过 schema 自动校验。
+    - 支持上传自定义模型脚本（Python 文件或 Wheel），平台完成存储与安全校验后在训练容器中加载。
+  - **训练任务提交**：
+    - 用户点击“启动训练”后，前端收集整套配置并调用 `/api/models/train`；UI 显示训练队列位置、估算耗时。
+    - 训练中提供日志实时流（WebSocket）与资源占用监控（CPU/GPU、内存、耗时）。
+  - **评估与对比**：
+    - 训练完成后展示模型指标（损失、IC/RankIC、准确率、回撤等），支持与历史版本对比，生成雷达图或折线对比图。
+    - 提供特征重要性、SHAP 值、残差分析等可视化模块。
+  - **模型发布与复用**：
+    - 用户可将训练结果发布为“可复用模型”，生成版本号与元数据，存储至模型仓库；选择“生成策略”时，前端自动跳转到策略开发界面并带入模型引用。
+    - 支持模型包下载（含配置、参数、权重文件），用于离线部署或批量回测。
+  - **权限与协作**：
+    - 支持为模型设置可见范围（私有、团队、公开），对训练资源配额、并发数进行前端提示。
+    - 评论区与变更记录以时间轴形式展示训练历程，便于团队协作与版本追踪。
+
 ### 4.2 后端功能
 
 - **数据服务**：封装 Qlib 数据接口，数据缓存策略，数据集调度。
@@ -148,6 +178,143 @@
 - **任务调度**：Celery 定义策略回测、数据更新、模型训练等任务；支持重试和优先级。
 - **结果分析服务**：计算绩效指标、生成报告、导出 PDF/Excel。
 - **监控与告警**：Prometheus 指标采集，Grafana 告警策略；回测失败/超时自动告警。
+
+#### 4.2.1 当前演示后端（FastAPI）结构说明
+
+- **项目结构**：
+  - `app/main.py`：应用入口，配置 CORS 允许的前端域名，注册各个路由模块，提供健康检查。
+  - `app/routers/`：按业务拆分的 API 资源，分别处理数据集（datasets）、策略（strategies）、回测（backtests）、通知（notifications）。
+  - `app/schemas.py`：基于 Pydantic 定义请求/响应模型，确保参数类型与返回格式一致。
+  - `app/services/datastore.py`：模拟数据层的内存仓库 `DataStore`，负责保存样例数据、生成回测结果、维护通知状态。
+- **数据流**：
+  1. 前端请求 -> FastAPI 路由 -> 调用 `DataStore` 执行业务逻辑 -> 返回 JSON。
+  2. 目前不连接真实数据库，所有数据保存在内存中，方便快速演示和调试。
+- **模拟数据**：
+  - 数据集列表、策略列表在服务启动时填充，位于 `_seed_datasets()`、`_seed_strategies()`。
+  - 回测执行后随机生成收益曲线和指标（`complete_backtest`），用于模拟真实回测结果。
+- **如何扩展**：
+  - 用真实数据库替换 `DataStore`，例如将策略、回测任务表映射到 PostgreSQL。
+  - 将 `_seed_*` 改为读取真实数据源或通过管理后台维护。
+  - 在 `create_backtest` 中调用实际的 Qlib 回测脚本，并利用 Celery 队列进行异步执行。
+
+#### 4.2.2 下一阶段后端落地指南
+
+1. **接入真实数据存储（针对零基础的分步建议）**
+
+   - **目标**：把内存里的数据迁移到真正的数据库，保证服务重启后数据也能保留。
+   - **入门路径**：
+     1. 先使用 SQLite（单文件数据库）练习，避免复杂部署。Python 自带 `sqlite3` 标准库。
+     2. 通过简单的“策略”表练习 CRUD：`id`、`name`、`market`、`parameters_json` 等字段。
+     3. 在 FastAPI 路由中用 `sqlite3` 或 ORM（推荐 SQLAlchemy）替换 `DataStore` 中的读写操作。
+     4. 当熟悉流程后，再把 SQLite 切换为 PostgreSQL，只需调整连接串与数据类型。
+   - **参考学习资源**：
+     - SQL 基础：W3Schools SQL Tutorial（免费）
+     - SQLAlchemy 官方教程（https://docs.sqlalchemy.org）
+     - FastAPI + SQLAlchemy 示例项目（https://fastapi.tiangolo.com/tutorial/sql-databases/）
+
+2. **引入 Celery + Redis（异步任务基础）**
+
+   - **概念简述**：
+     - Celery：Python 编写的任务队列框架，用于异步执行耗时任务。
+     - Redis：内存型键值数据库，可作为 Celery 的消息中间件（Broker）。
+   - **入门步骤**：
+     1. 保持当前同步逻辑不变，先在本地安装 Redis（或使用 Docker 容器 `redis:latest`）。
+     2. 参考 Celery 官方 quickstart，编写 `tasks.py`，实现一个简单的“延迟加法”任务并确认可以执行。
+     3. 将回测提交接口中的“创建任务”改为 `celery_app.send_task`，并在 Worker 中调用当前的 `complete_backtest` 模拟逻辑。
+     4. 学会捕获任务执行结果：可以在数据库中记录任务状态，也可以使用 Celery 的 `AsyncResult` 查询。
+   - **资源推荐**：
+     - Celery 官方文档（https://docs.celeryq.dev/）
+     - 《Celery 入门教程》（GitHub 上有多个中文示例，搜索 “Celery 教程”）
+
+3. **对接 Qlib 回测流程（从示例到实战）**
+
+   - **关键思想**：利用 Qlib 提供的 `workflow_by_config` 来执行回测，把用户参数替换到配置文件中。
+   - **具体步骤**：
+     1. 安装 Qlib（参考官方文档），并运行官方示例策略（例如 `examples/benchmarks/LightGBM`）。
+     2. 将官方示例中的配置文件复制到本项目中，尝试用固定参数在命令行触发一次回测，确认环境准备成功。
+     3. 把配置文件中的关键参数（如 `strategy.topk`, `backtest.start_time`）改为可变量，并编写一个 Python 函数加载配置、替换参数，然后调用 `workflow_by_config`。
+     4. 在 Celery 任务中调用该函数，回测结束后将输出的指标、曲线、交易记录读取到数据库或文件存储中。
+   - **资源推荐**：
+     - Qlib 官方文档“Get Started”章节
+     - Qlib GitHub 仓库的 `examples` 目录
+
+4. **增强通知系统**
+
+   - 在数据库设计通知表，记录类别、状态、关联资源（策略/回测 ID）。
+   - 前端点击通知时根据 `payload` 跳转并加载详细信息（当前已支持）。
+   - 可额外提供 WebSocket 推送，实现实时刷新。
+
+5. **安全与鉴权预留**
+
+   - 封装统一的用户上下文（来自大系统的 Token），提供 `CurrentUser` 依赖。
+   - 针对敏感接口添加权限校验（例如仅策略创建者可修改策略）。
+
+#### 4.2.3 模型训练服务设计
+
+1. **能力概述**
+
+- 利用 Qlib 的 `init_instance_by_config` 与 `workflow_by_config` 机制，支持按照用户输入的配置训练模型（机器学习/深度学习/因子模型）。
+- 为模型生命周期提供“定义 → 训练任务 → 评估 → 发布/下线”的完整闭环，与策略管理解耦但可互相引用。
+
+2. **数据结构设计**
+
+- `models` 表：存储模型基础信息（`id`, `name`, `template_key`, `owner`, `visibility`, `description`）。
+- `model_versions` 表：记录每次训练产物（`version_id`, `model_id`, `status`, `config`, `metrics`, `artifacts_path`, `created_at`）。
+- `model_training_tasks` 表：跟踪训练任务（`task_id`, `version_id`, `queue`, `progress`, `logs_path`, `error_message`）。
+- `model_features`/`model_datasets` 关联表：追踪训练使用的数据集与特征管线，方便复现与合规审计。
+- 所有配置字段建议使用 JSONB（PostgreSQL），方便直接写入 Qlib 配置片段并支持按需索引。
+
+3. **后端 API 规划（FastAPI）**
+
+- `POST /api/models`：创建模型定义，可基于模板自动填充默认参数。
+- `GET /api/models`、`GET /api/models/{model_id}`：查询模型列表与详情，支持按标签、模板、可见范围过滤。
+- `POST /api/models/{model_id}/versions`：发起新一轮训练，提交数据源、特征流程、训练参数等配置。
+- `GET /api/models/{model_id}/versions`：查看模型所有版本与指标，支持分页与排序。
+- `POST /api/models/{model_id}/versions/{version_id}/train`：触发实际训练任务，可附带资源标签（CPU/GPU）。
+- `GET /api/models/{model_id}/versions/{version_id}/logs`：实时获取训练日志（SSE/WebSocket）。
+- `POST /api/models/{model_id}/versions/{version_id}/publish`：发布模型版本供策略引用；`DELETE`/`PATCH` 用于下线或更新元数据。
+
+4. **任务调度与执行流程**
+
+- FastAPI 接口接收训练请求后，生成 `model_versions` 记录并写入 `model_training_tasks`，状态标记为 `pending`。
+- 通过 Celery（或自建任务队列）把训练任务发布到指定队列；任务包含模型配置、数据源路径、目标 artifact 目录。
+- Worker 初始化 Qlib 环境（调用 `qlib.init`，加载市场数据与日历），根据模板生成配置文件，填充用户参数。
+- 调用 `workflow_by_config(config)` 执行训练流程，并监听输出：
+  - 模型权重文件、特征缓存保存到对象存储（如 MinIO）的 `models/{model_id}/{version_id}/` 目录。
+  - 训练日志写入 `logs/{task_id}.log`；关键指标写回数据库。
+- 训练异常时捕获堆栈，更新任务状态为 `failed` 并写入错误信息；成功时状态更新为 `completed`，同时计算评估指标（IC、IR、准确率等）。
+
+5. **配置与模板管理**
+
+- 在仓库新增 `backend/app/config/model_templates/` 目录，使用 YAML/JSON 定义模板（包含数据 pipeline、模型类路径、可调参数、前端表单 schema）。
+- 后端提供 `GET /api/models/templates` 接口，将模板元数据暴露给前端；模板文件加载后缓存至内存，并监听文件变动热更新。
+- 支持在模板中定义参数占位符，如 `${learning_rate}`，后端使用 Jinja2 或自定义渲染器替换，再传入 Qlib。
+
+6. **指标与可观测性**
+
+- 训练任务的关键指标（训练/验证损失、IC、收益率）写入 `model_versions.metrics` 字段；同时将原始评估结果（CSV/JSON）保存到对象存储便于下载。
+- Prometheus 采集训练耗时、成功率、资源使用情况；Grafana 仪表盘展示训练队列长度、平均成功率等运营数据。
+
+7. **安全与资源控制**
+
+- 每个训练任务绑定提交者 ID，结合 RBAC 控制模型查看/发布权限；对自定义脚本需沙箱隔离，禁止任意系统调用。
+- 训练容器通过 k8s `ResourceQuota`、`LimitRange` 控制 CPU/GPU 使用；超时自动终止并记录。
+- Artifact 采用版本化存储并校验哈希值，防止下载过程中被篡改。
+
+8. **与策略的联动**
+
+- 策略创建接口可引用 `model_version_id`，后端在 `parameters_snapshot` 中写入模型路径；回测或实盘运行时加载对应模型。
+- 支持“从策略生成模型”与“从模型生成策略”的互操作：
+  1. 策略回测表现良好后，一键冻结参数并生成模型版本。
+  2. 模型发布后，在策略开发页选择该模型，系统自动预填风险参数与特征列表。
+
+#### 4.2.4 初学者后端开发切入步骤
+
+1. 在本地运行 `uvicorn app.main:app --port 8100` 并使用工具（Postman/VS Code REST Client）调用 `/api/strategies`、`/api/backtests` 等接口，理解返回结构。
+2. 修改 `app/services/datastore.py`，尝试新增一个策略模板或调整回测生成逻辑，体验代码与前端的联动。
+3. 引入 SQLite 做为轻量数据库练习：创建 `models.py` 与 `repositories.py`，将策略 CRUD 落库，再替换路由中对 `DataStore` 的调用。
+4. 逐步引入 Qlib：在 `create_backtest` 中调用固定的回测脚本，确认流程可跑通；随后再做参数化。
+5. 编写 pytest 单元测试，覆盖关键 API 和数据层逻辑，确保后续重构不破坏功能。
 
 ### 4.3 策略计算服务
 

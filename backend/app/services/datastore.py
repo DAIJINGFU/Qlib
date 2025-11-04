@@ -10,10 +10,16 @@ from ..schemas import (
     DatasetPreview,
     DatasetQueueItem,
     Metrics,
+    Model,
+    ModelCreate,
+    ModelMetrics,
+    ModelTrainingCreate,
+    ModelVersion,
     NotificationItem,
     Strategy,
     StrategyCreate,
     StrategyParameter,
+    TrainingLogEntry,
 )
 
 
@@ -26,8 +32,11 @@ class DataStore:
         self.strategies: Dict[str, Strategy] = {}
         self.backtests: Dict[str, BacktestTask] = {}
         self.notifications: Dict[str, NotificationItem] = {}
+        self.models: Dict[str, Model] = {}
+        self.model_versions: Dict[str, ModelVersion] = {}
         self._seed_datasets()
         self._seed_strategies()
+        self._seed_models()
 
     def _seed_datasets(self) -> None:
         now = datetime.utcnow()
@@ -102,6 +111,106 @@ class DataStore:
         ]
         for strategy in strategies:
             self.strategies[strategy.id] = strategy
+
+    def _seed_models(self) -> None:
+        now = datetime.utcnow()
+        sample_models = [
+            Model(
+                id="model-lightgbm-alpha",
+                name="LightGBM Alpha 模型",
+                template="lightgbm",
+                owner="quant_user",
+                visibility="team",
+                description="用于多因子策略的 LightGBM 排序模型。",
+                tags=["alpha", "lightgbm"],
+                status="ready",
+                created_at=now - timedelta(days=20),
+                updated_at=now - timedelta(days=2),
+                latest_version_id=None,
+            ),
+            Model(
+                id="model-linear-cn",
+                name="线性回归模型",
+                template="linear",
+                owner="quant_user",
+                visibility="private",
+                description="针对中国市场Alpha预测的线性模型。",
+                tags=["baseline"],
+                status="training",
+                created_at=now - timedelta(days=5),
+                updated_at=now - timedelta(hours=12),
+                latest_version_id=None,
+            ),
+        ]
+
+        for model in sample_models:
+            self.models[model.id] = model
+
+        # 预填充一个完成和一个进行中的版本
+        completed_version = ModelVersion(
+            id="ver-alpha-001",
+            model_id="model-lightgbm-alpha",
+            version="v1",
+            status="completed",
+            created_at=now - timedelta(days=18),
+            updated_at=now - timedelta(days=2),
+            metrics=ModelMetrics(
+                train_loss=0.182,
+                valid_loss=0.197,
+                ic=0.048,
+                accuracy=0.61,
+            ),
+            config={"learning_rate": 0.05, "num_leaves": 96},
+            dataset_ids=["cn_daily"],
+            notes="首版模型，基于沪深300数据训练。",
+            artifacts=["models/model-lightgbm-alpha/v1/model.pkl"],
+            logs=[
+                TrainingLogEntry(
+                    timestamp=now - timedelta(days=18),
+                    level="INFO",
+                    message="开始训练 LightGBM 模型",
+                ),
+                TrainingLogEntry(
+                    timestamp=now - timedelta(days=17, hours=23),
+                    level="INFO",
+                    message="训练完成，指标已生成。",
+                ),
+            ],
+        )
+        self.model_versions[completed_version.id] = completed_version
+        self.models["model-lightgbm-alpha"] = self.models["model-lightgbm-alpha"].copy(
+            update={"latest_version_id": completed_version.id}
+        )
+
+        running_version = ModelVersion(
+            id="ver-linear-001",
+            model_id="model-linear-cn",
+            version="v1",
+            status="training",
+            created_at=now - timedelta(hours=14),
+            updated_at=now - timedelta(hours=12),
+            metrics=None,
+            config={"ridge_alpha": 0.1},
+            dataset_ids=["cn_daily"],
+            notes="初始化线性模型",
+            artifacts=[],
+            logs=[
+                TrainingLogEntry(
+                    timestamp=now - timedelta(hours=14),
+                    level="INFO",
+                    message="训练任务进入队列。",
+                ),
+                TrainingLogEntry(
+                    timestamp=now - timedelta(hours=12),
+                    level="INFO",
+                    message="训练中，正在计算特征权重。",
+                ),
+            ],
+        )
+        self.model_versions[running_version.id] = running_version
+        self.models["model-linear-cn"] = self.models["model-linear-cn"].copy(
+            update={"latest_version_id": running_version.id}
+        )
 
     # Dataset operations -------------------------------------------------
     def list_datasets(self) -> List[Dataset]:
@@ -280,6 +389,120 @@ class DataStore:
         updated = item.copy(update={"read": True})
         self.notifications[notification_id] = updated
         return updated
+
+    # Model operations --------------------------------------------------
+    def list_models(self) -> List[Model]:
+        return list(self.models.values())
+
+    def get_model(self, model_id: str) -> Optional[Model]:
+        return self.models.get(model_id)
+
+    def list_model_versions(self, model_id: str) -> List[ModelVersion]:
+        versions = [version for version in self.model_versions.values() if version.model_id == model_id]
+        return sorted(versions, key=lambda v: v.created_at, reverse=True)
+
+    def get_model_version(self, version_id: str) -> Optional[ModelVersion]:
+        return self.model_versions.get(version_id)
+
+    def create_model(self, payload: ModelCreate) -> Model:
+        now = datetime.utcnow()
+        model_id = f"model-{uuid.uuid4().hex[:8]}"
+        model = Model(
+            id=model_id,
+            name=payload.name,
+            template=payload.template,
+            owner="quant_user",
+            visibility=payload.visibility,
+            description=payload.description,
+            tags=payload.tags,
+            status="draft",
+            created_at=now,
+            updated_at=now,
+            latest_version_id=None,
+        )
+        self.models[model_id] = model
+        return model
+
+    def create_model_version(self, model_id: str, payload: ModelTrainingCreate) -> ModelVersion:
+        model = self.models.get(model_id)
+        if not model:
+            raise ValueError("model not found")
+
+        now = datetime.utcnow()
+        existing_versions = [version for version in self.model_versions.values() if version.model_id == model_id]
+        next_index = len(existing_versions) + 1
+        version_label = f"v{next_index}"
+        version_id = f"ver-{uuid.uuid4().hex[:8]}"
+
+        version = ModelVersion(
+            id=version_id,
+            model_id=model_id,
+            version=version_label,
+            status="training",
+            created_at=now,
+            updated_at=now,
+            metrics=None,
+            config=payload.config,
+            dataset_ids=payload.dataset_ids,
+            notes=payload.notes,
+            artifacts=[],
+            logs=[
+                TrainingLogEntry(
+                    timestamp=now,
+                    level="INFO",
+                    message="训练任务已提交，等待资源调度。",
+                )
+            ],
+        )
+
+        self.model_versions[version_id] = version
+        self.models[model_id] = model.copy(update={"status": "training", "updated_at": now, "latest_version_id": version_id})
+        return version
+
+    def complete_model_training(self, version_id: str) -> Optional[ModelVersion]:
+        version = self.model_versions.get(version_id)
+        if not version:
+            return None
+
+        now = datetime.utcnow()
+        metrics = ModelMetrics(
+            train_loss=round(0.15 + random.random() * 0.05, 4),
+            valid_loss=round(0.16 + random.random() * 0.05, 4),
+            ic=round(0.04 + random.random() * 0.02, 4),
+            accuracy=round(0.58 + random.random() * 0.08, 4),
+        )
+        updated_logs = version.logs + [
+            TrainingLogEntry(timestamp=now, level="INFO", message="训练完成，模型指标已生成。")
+        ]
+        completed_version = version.copy(
+            update={
+                "status": "completed",
+                "updated_at": now,
+                "metrics": metrics,
+                "artifacts": [f"models/{version.model_id}/{version.version}/model.bin"],
+                "logs": updated_logs,
+            }
+        )
+
+        self.model_versions[version_id] = completed_version
+
+        model = self.models.get(version.model_id)
+        if model:
+            updated_model = model.copy(update={"status": "ready", "updated_at": now, "latest_version_id": version_id})
+            self.models[model.id] = updated_model
+
+            notification = NotificationItem(
+                id=f"notice-{version_id}",
+                category="模型",
+                title=f"模型 {model.name} 训练完成",
+                content="点击查看模型指标与训练日志。",
+                created_at=now,
+                read=False,
+                payload={"model_id": model.id, "model_version_id": version_id},
+            )
+            self.add_notification(notification)
+
+        return completed_version
 
 
 store = DataStore()
