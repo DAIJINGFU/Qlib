@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Card,
   Col,
@@ -24,29 +25,59 @@ export function BacktestAnalysis() {
   const [selectedStrategyId, setSelectedStrategyId] = useState<string>();
   const [backtests, setBacktests] = useState<BacktestTask[]>([]);
   const [selectedBacktestId, setSelectedBacktestId] = useState<string>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedStrategyId = searchParams.get("strategy") ?? undefined;
+  const requestedBacktestId = searchParams.get("backtest") ?? undefined;
 
   useEffect(() => {
-    fetchStrategies().then((data) => {
-      setStrategies(data);
-      if (data.length > 0) {
-        setSelectedStrategyId(data[0].id);
-      }
-    });
-  }, []);
+    fetchStrategies()
+      .then((data) => {
+        setStrategies(data);
+        if (data.length === 0) {
+          setSelectedStrategyId(undefined);
+          return;
+        }
+        if (
+          requestedStrategyId &&
+          data.some((strategy) => strategy.id === requestedStrategyId)
+        ) {
+          setSelectedStrategyId(requestedStrategyId);
+        } else {
+          const fallbackId = data[0].id;
+          setSelectedStrategyId(fallbackId);
+          if (requestedStrategyId !== fallbackId) {
+            setSearchParams({ strategy: fallbackId });
+          }
+        }
+      })
+      .catch(() => message.error("加载策略失败"));
+  }, [requestedStrategyId, setSearchParams]);
 
   useEffect(() => {
     if (!selectedStrategyId) return;
     fetchBacktestsByStrategy(selectedStrategyId)
       .then((items) => {
         setBacktests(items);
-        if (items.length > 0) {
-          setSelectedBacktestId(items[0].id);
-        } else {
+        if (items.length === 0) {
           setSelectedBacktestId(undefined);
+          return;
+        }
+        if (
+          requestedBacktestId &&
+          items.some((bt) => bt.id === requestedBacktestId)
+        ) {
+          setSelectedBacktestId(requestedBacktestId);
+        } else {
+          const fallbackBacktestId = items[0].id;
+          setSelectedBacktestId(fallbackBacktestId);
+          const params = new URLSearchParams();
+          params.set("strategy", selectedStrategyId);
+          params.set("backtest", fallbackBacktestId);
+          setSearchParams(params);
         }
       })
       .catch(() => message.error("加载回测失败"));
-  }, [selectedStrategyId]);
+  }, [selectedStrategyId, requestedBacktestId, setSearchParams]);
 
   const selectedBacktest = useMemo(
     () => backtests.find((item) => item.id === selectedBacktestId),
@@ -98,7 +129,10 @@ export function BacktestAnalysis() {
             <Select
               style={{ width: 240 }}
               value={selectedStrategyId}
-              onChange={setSelectedStrategyId}
+              onChange={(value) => {
+                setSelectedStrategyId(value);
+                setSearchParams({ strategy: value });
+              }}
               options={strategies.map((strategy) => ({
                 label: strategy.name,
                 value: strategy.id,
@@ -110,7 +144,15 @@ export function BacktestAnalysis() {
             <Select
               style={{ width: 260 }}
               value={selectedBacktestId}
-              onChange={setSelectedBacktestId}
+              onChange={(value) => {
+                setSelectedBacktestId(value);
+                if (selectedStrategyId) {
+                  const params = new URLSearchParams();
+                  params.set("strategy", selectedStrategyId);
+                  params.set("backtest", value);
+                  setSearchParams(params);
+                }
+              }}
               options={backtests.map((bt) => ({
                 label: `${bt.id} (${bt.status})`,
                 value: bt.id,
